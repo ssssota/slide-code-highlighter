@@ -119,6 +119,37 @@ const fonts: FontOption[] = [
   { value: "Ubuntu Mono", label: "Ubuntu Mono" },
 ];
 
+const fontLoaders = {
+  "Roboto Mono": () => import("@fontsource/roboto-mono/latin-400.css"),
+  Inconsolata: () => import("@fontsource/inconsolata/latin-400.css"),
+  "JetBrains Mono": () => import("@fontsource/jetbrains-mono/latin-400.css"),
+  "Source Code Pro": () => import("@fontsource/source-code-pro/latin-400.css"),
+  "IBM Plex Mono": () => import("@fontsource/ibm-plex-mono/latin-400.css"),
+  "Geist Mono": () => import("@fontsource/geist-mono/latin-400.css"),
+  "Fira Code": () => import("@fontsource/fira-code/latin-400.css"),
+  "Google Sans Code": () => import("@fontsource/google-sans-code/latin-400.css"),
+  "Ubuntu Mono": () => import("@fontsource/ubuntu-mono/latin-400.css"),
+} satisfies Record<CodeFont, () => Promise<unknown>>;
+
+const loadedFontStyles = new Map<CodeFont, Promise<void>>();
+
+function loadCodeFont(font: CodeFont) {
+  const cached = loadedFontStyles.get(font);
+  if (cached) return cached;
+
+  const loading = fontLoaders[font]()
+    .then(async () => {
+      await document.fonts.load(`400 16px "${font}"`, "ABCabc123");
+    })
+    .catch((error: unknown) => {
+      loadedFontStyles.delete(font);
+      throw error;
+    });
+
+  loadedFontStyles.set(font, loading);
+  return loading;
+}
+
 const languageLoaders = {
   typescript: () => import("shiki/dist/langs/typescript.mjs"),
   javascript: () => import("shiki/dist/langs/javascript.mjs"),
@@ -205,10 +236,9 @@ const theme = signal<Theme>(
   themes.some((option) => option.value === storedTheme) ? (storedTheme as Theme) : "github-dark",
 );
 const codeFont = signal<CodeFont>(
-  fonts.some((option) => option.value === storedFont)
-    ? (storedFont as CodeFont)
-    : "Roboto Mono",
+  fonts.some((option) => option.value === storedFont) ? (storedFont as CodeFont) : "Roboto Mono",
 );
+const appliedCodeFont = signal<CodeFont | null>(null);
 const fontSize = signal(
   Number.isFinite(storedFontSize) ? Math.min(42, Math.max(14, storedFontSize)) : 24,
 );
@@ -216,7 +246,27 @@ const highlighted = signal<TokensResult | null>(null);
 const highlighting = signal(true);
 const copied = signal(false);
 let highlightRequest = 0;
+let fontRequest = 0;
 let copiedTimer: number | undefined;
+
+async function applyCodeFont(font: CodeFont) {
+  const request = ++fontRequest;
+
+  try {
+    await loadCodeFont(font);
+    if (request === fontRequest) appliedCodeFont.value = font;
+  } catch {
+    // Keep the previous font when a lazy-loaded asset is unavailable.
+  }
+}
+
+void applyCodeFont(codeFont.value);
+
+function codeFontFamily() {
+  return appliedCodeFont.value
+    ? `'${appliedCodeFont.value}', ui-monospace, monospace`
+    : "ui-monospace, SFMono-Regular, Consolas, monospace";
+}
 
 function persistSettings() {
   try {
@@ -493,7 +543,7 @@ function EditorPanel() {
           }
           spellcheck={false}
           aria-label="Source code"
-          style={{ fontFamily: `'${codeFont.value}', ui-monospace, monospace` }}
+          style={{ fontFamily: codeFontFamily() }}
           {...stylex.props(styles.editor)}
         />
       </div>
@@ -561,6 +611,7 @@ function PreviewPanel() {
           onChange={(value) => {
             codeFont.value = value as CodeFont;
             persistSettings();
+            void applyCodeFont(codeFont.value);
           }}
         />
         <label htmlFor="font-size" {...stylex.props(styles.field, styles.rangeField)}>
@@ -597,7 +648,7 @@ function PreviewPanel() {
               style={{
                 backgroundColor: result.bg,
                 color: result.fg,
-                fontFamily: `'${codeFont.value}', ui-monospace, monospace`,
+                fontFamily: codeFontFamily(),
                 fontSize: `${fontSize.value}px`,
               }}
               {...stylex.props(styles.preview)}
